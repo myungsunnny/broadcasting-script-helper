@@ -1,6 +1,6 @@
 // 로그인
 //  - 학생: 선생님이 만들어 준 개인 계정(아이디 + 비밀번호, users 표)
-//  - 선생님: 이름 + 선생님 비밀번호(TEACHER_PASSWORD 비밀값)
+//  - 선생님(관리자): 아이디 admin + 선생님 비밀번호(TEACHER_PASSWORD 비밀값)
 // 로그인하면 서명된 쿠키를 발급한다. 학생은 요청마다 계정이 아직 쓸 수 있는지 확인한다.
 
 import { nowKST } from './dates.js';
@@ -10,6 +10,9 @@ const COOKIE = 'bs_session';
 const MAX_AGE = 60 * 60 * 24 * 30; // 30일
 // Cloudflare 무료 요금제의 CPU 시간 제한(요청당 10ms) 안에 들도록 반복 횟수를 정했다.
 const PBKDF2_ITERATIONS = 10000;
+
+export const ADMIN_ID = 'admin';
+const TEACHER_NAME = '선생님';
 
 const enc = new TextEncoder();
 
@@ -103,8 +106,8 @@ export async function login(env, loginId, password, ip = '') {
   if (row && row.active && await checkPassword(password, row.password_hash)) {
     await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(nowKST(), row.id).run();
     user = { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change };
-  } else if (await safeEqual(password, env.TEACHER_PASSWORD)) {
-    user = { name: loginId, role: 'teacher', mustChange: false };
+  } else if (loginId.toLowerCase() === ADMIN_ID && await safeEqual(password, env.TEACHER_PASSWORD)) {
+    user = { name: TEACHER_NAME, role: 'teacher', mustChange: false };
   }
   if (!user) return null;
   await clearFails(env, loginId);

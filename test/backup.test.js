@@ -51,7 +51,7 @@ async function setup() {
 test('선생님: 200, 표 9개, users에 password_hash 없음, login_fails 없음', { skip }, async () => {
   const { db, loginAs, get } = await setup();
   db.prepare("INSERT INTO login_fails (key, at) VALUES ('id:x', ?)").run(Date.now());
-  const r = await get(await loginAs('김선생', 'teach'));
+  const r = await get(await loginAs('admin', 'teach'));
   assert.equal(r.status, 200);
   assert.equal(r.cache, 'no-store');
   assert.match(r.data.created_at, /^\d{4}-\d{2}-\d{2} /);

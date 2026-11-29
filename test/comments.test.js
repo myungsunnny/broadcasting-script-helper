@@ -63,7 +63,7 @@ async function setup() {
     assert.equal(res.status, 200);
     return res.headers.get('Set-Cookie').split(';')[0];
   };
-  const t = await loginAs('김선생', 'teach');
+  const t = await loginAs('admin', 'teach');
   const s = await loginAs('ise', '1234');
   const s2 = await loginAs('haneul', '1234');
   const count = (sql, ...args) => Number(db.prepare(sql).get(...args).n);
@@ -76,7 +76,7 @@ test('선생님 의견 남기기: 201, 1000자 자르기, 대본 상태는 그�
   assert.equal(r.status, 201);
   assert.equal(r.data.section, 'events');
   assert.equal(r.data.body, '행사 날짜를 다시 확인해요.\n둘째 줄');
-  assert.equal(r.data.created_by, '김선생');
+  assert.equal(r.data.created_by, '선생님');
   assert.equal(r.data.resolved_by, '');
   const long = await call(t, 'POST', '/api/scripts/mine/comments', { section: 'greeting', body: '가'.repeat(1500) });
   assert.equal(long.data.body.length, 1000);

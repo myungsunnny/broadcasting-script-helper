@@ -54,7 +54,7 @@ async function setup() {
     }), env);
     return res.headers.get('Set-Cookie').split(';')[0];
   };
-  const t = await loginAs('김선생', 'teach');
+  const t = await loginAs('admin', 'teach');
   const s = await loginAs('ise', '1234');
   const events = () => plain(db.prepare("SELECT * FROM calendar_events WHERE category = '아침방송' ORDER BY date").all());
   const notes = () => plain(db.prepare('SELECT * FROM notifications ORDER BY id').all());

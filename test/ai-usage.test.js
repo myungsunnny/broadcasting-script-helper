@@ -69,7 +69,7 @@ async function setup(extraEnv = {}) {
     assert.equal(res.status, 200);
     return res.headers.get('Set-Cookie').split(';')[0];
   };
-  const t = await loginAs('김선생', 'teach');
+  const t = await loginAs('admin', 'teach');
   const s = await loginAs('ise', '1234');
   const ask = cookie => call(cookie, 'POST', '/api/ai/section', { section: 'greeting', date: addDays(today, 3) });
   const count = (day = today) => db.prepare('SELECT count FROM ai_usage WHERE user_uid = ? AND day = ?').get('s1', day)?.count;
