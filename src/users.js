@@ -1,7 +1,7 @@
 // 선생님이 학생 계정을 만들고 관리한다.
 // 새 계정과 비밀번호 초기화에는 4자리 임시 비밀번호를 주고, 학생은 처음 로그인할 때 자기 비밀번호로 바꾼다.
 
-import { hashPassword, tempPassword } from './auth.js';
+import { hashPassword, tempPassword, ADMIN_ID } from './auth.js';
 import { nowKST } from './dates.js';
 import { deleteRecipientStatement } from './notify.js';
 import { clearFails } from './login-limit.js';
@@ -10,6 +10,11 @@ const MAX_NAME = 20;
 
 function cleanName(v) {
   return String(v || '').trim().replace(/\s+/g, ' ').slice(0, MAX_NAME);
+}
+
+// admin은 선생님 로그인 아이디라 학생 아이디로 쓸 수 없다.
+function checkLoginId(loginId) {
+  if (loginId.toLowerCase() === ADMIN_ID) throw new Error(`'${ADMIN_ID}'는 선생님 아이디라서 학생 아이디로 쓸 수 없어요.`);
 }
 
 export async function listUsers(env) {
@@ -33,6 +38,7 @@ export async function createUsers(env, entries) {
     const name = cleanName(e.name);
     if (!name) continue;
     let loginId = cleanName(e.login_id) || name;
+    checkLoginId(loginId);
     if (e.login_id && taken.has(loginId)) throw new Error(`'${loginId}' 아이디는 이미 있어요.`);
     for (let n = 2; taken.has(loginId); n++) loginId = `${cleanName(e.login_id) || name}${n}`;
     taken.add(loginId);
@@ -57,6 +63,7 @@ export async function updateUser(env, id, input) {
   const loginId = input.login_id !== undefined ? cleanName(input.login_id) : row.login_id;
   const active = input.active !== undefined ? (input.active ? 1 : 0) : row.active;
   if (!name || !loginId) throw new Error('이름과 아이디를 비울 수 없어요.');
+  checkLoginId(loginId);
   if (loginId !== row.login_id) {
     const dup = await env.DB.prepare('SELECT 1 FROM users WHERE login_id = ? AND id != ?').bind(loginId, id).first();
     if (dup) throw new Error(`'${loginId}' 아이디는 이미 있어요.`);

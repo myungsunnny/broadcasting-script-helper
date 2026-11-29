@@ -64,8 +64,8 @@ async function setup() {
     assert.equal(res.status, 200);
     return res.headers.get('Set-Cookie').split(';')[0];
   };
-  const t = await loginAs('김선생', 'teach');
-  const t2 = await loginAs('박선생', 'teach');
+  const t = await loginAs('admin', 'teach');
+  const t2 = await loginAs('admin', 'teach');
   const s = await loginAs('ise', '1234');
   const s2 = await loginAs('haneul', '1234');
   const rows = (where = '1=1', ...args) => plain(db.prepare(`SELECT * FROM notifications WHERE ${where} ORDER BY id`).all(...args));
@@ -142,7 +142,7 @@ test('일정: 새 members 학생에게 calendar(본인 제외), 원래 있던 �
   assert.equal(rows().length, 1);
   await call(t, 'PUT', '/api/calendar/' + e.id, { ...e, members: ['박하늘', '이서'] });
   assert.deepEqual(rows().map(r => r.recipient), ['s2', 's1']);
-  assert.match(rows().at(-1).text, /^김선생 선생님이/);
+  assert.match(rows().at(-1).text, /^선생님이/);
   const moved = addDays(date, 1);
   await call(t, 'PUT', '/api/calendar/' + e.id, { ...e, date: moved, members: ['박하늘', '이서'] });
   assert.deepEqual(rows().map(r => r.ref_date), [moved, moved]); // 날짜를 옮기면 알림도 새 날짜로 열림

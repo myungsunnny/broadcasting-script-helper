@@ -87,11 +87,11 @@ test('3번 틀린 뒤 성공하면 그 아이디 기록 0, 주소 기록은 남�
 test('선생님 비밀번호를 이름 바꿔 가며 30번 틀리면(같은 주소) 31번째 429', { skip }, async () => {
   const { login } = await setup();
   for (let i = 0; i < 30; i++) assert.equal((await login(`선생${i}`, 'nope')).status, 401);
-  const r = await login('선생99', 'teach');
+  const r = await login('admin', 'teach');
   assert.equal(r.status, 429);
   assert.equal(r.data.error, LOGIN_LIMIT_MESSAGE);
   // 다른 주소에서는 그대로 된다
-  assert.equal((await login('선생99', 'teach', '5.6.7.8')).status, 200);
+  assert.equal((await login('admin', 'teach', '5.6.7.8')).status, 200);
 });
 
 test('한 아이디가 막혀도 다른 아이디는 로그인됨, 없는 아이디도 같은 문구로 센다', { skip }, async () => {
@@ -120,7 +120,7 @@ test('login_fails 표가 없어도 로그인은 그대로 (200/401), 서버 기�
   try {
     assert.equal((await login('ise', '0000')).status, 401);
     assert.equal((await login('ise', '1234')).status, 200);
-    assert.equal((await login('김선생', 'teach')).status, 200);
+    assert.equal((await login('admin', 'teach')).status, 200);
   } finally { console.error = origError; }
   assert.ok(logged > 0);
 });
@@ -140,7 +140,7 @@ test('성공한 로그인은 주소 수에 들어가지 않는다', { skip }, as
   const { login, fails } = await setup();
   assert.equal((await login('ise', '0000')).status, 401);
   for (let i = 0; i < 3; i++) assert.equal((await login('jun', '1234')).status, 200);
-  assert.equal((await login('김선생', 'teach')).status, 200);
+  assert.equal((await login('admin', 'teach')).status, 200);
   assert.equal(fails('ip:1.2.3.4'), 1);
 });
 
@@ -148,7 +148,7 @@ test('선생님이 비밀번호를 초기화하면 막힌 학생이 바로 들�
   const { env, login, fails } = await setup();
   for (let i = 0; i < 5; i++) await login('ise', '0000');
   assert.equal((await login('ise', '1234')).status, 429);
-  const t = await login('김선생', 'teach', '9.9.9.9');
+  const t = await login('admin', 'teach', '9.9.9.9');
   const res = await worker.fetch(new Request('https://x.test/api/users/s1/reset', { method: 'POST', headers: { Cookie: t.cookie } }), env);
   assert.equal(res.status, 200);
   const { password } = await res.json();
@@ -162,6 +162,22 @@ test('IPv6는 같은 /64 안이면 같은 주소로 센다', { skip }, async () 
   assert.equal(ipKey('1.2.3.4'), 'ip:1.2.3.4');
   const { login } = await setup();
   for (let i = 0; i < 30; i++) assert.equal((await login(`선생${i}`, 'nope', `2001:db8:1:2::${i.toString(16)}`)).status, 401);
-  assert.equal((await login('선생99', 'teach', '2001:db8:1:2:ffff::1')).status, 429);
-  assert.equal((await login('선생99', 'teach', '2001:db8:1:3::1')).status, 200);
+  assert.equal((await login('admin', 'teach', '2001:db8:1:2:ffff::1')).status, 429);
+  assert.equal((await login('admin', 'teach', '2001:db8:1:3::1')).status, 200);
+});
+
+test('선생님은 아이디 admin으로만 들어온다: 다른 이름 + 선생님 비밀번호는 401, 학생 아이디로 admin은 못 만든다', { skip }, async () => {
+  const { login, env } = await setup();
+  assert.equal((await login('김선생', 'teach')).status, 401);
+  const t = await login('admin', 'teach');
+  assert.equal(t.status, 200);
+  assert.equal(t.data.user.name, '선생님');
+  assert.equal(t.data.user.role, 'teacher');
+  assert.equal((await login('ADMIN', 'teach', '5.6.7.8')).status, 200);
+  assert.equal((await login('ise', '1234')).status, 200); // 학생 계정은 그대로
+  const res = await worker.fetch(new Request('https://x.test/api/users', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: t.cookie },
+    body: JSON.stringify({ users: [{ name: '관리', login_id: 'Admin' }] })
+  }), env);
+  assert.equal(res.status, 400);
 });

@@ -80,7 +80,7 @@ async function memberNotices(env, user, id, e, oldMembers = []) {
   const before = new Set(oldMembers.map(m => String(m).trim()));
   const added = new Set(JSON.parse(e.members).filter(m => !before.has(m)));
   if (!added.size) return [];
-  const who = user.role === 'teacher' ? `${user.name} 선생님이` : `${user.name}님이`;
+  const who = user.role === 'teacher' ? '선생님이' : `${user.name}님이`;
   return notifyStatements(env, {
     recipients: (await activeStudents(env)).filter(u => added.has(String(u.name).trim()) && u.id !== user.uid).map(u => u.id),
     kind: 'calendar', refId: id, refDate: e.date,
