@@ -142,7 +142,7 @@ function setUser(user) {
   state.homeReq = null;
   $('userBox').classList.toggle('hidden', !user);
   toggleUserMenu(false);
-  if (user) $('userName').textContent = user.role === 'teacher' ? '선생님' : user.name;
+  if (user) $('userName').textContent = user.role === 'teacher' ? '선생님' : user.name + (user.manager ? ' (부관리자)' : '');
   $('btnAccounts').classList.toggle('hidden', user?.role !== 'teacher');
   $('btnPassword').classList.toggle('hidden', !user);
   state.inboxSeq++; // 받던 배지·알림 응답은 버린다
@@ -251,7 +251,7 @@ async function showHome() {
   const isTeacher = u.role === 'teacher';
   $('reviewCard').classList.toggle('hidden', !isTeacher);
   $('todoCard').classList.toggle('hidden', isTeacher);
-  $('btnHomeNotice').classList.toggle('hidden', !isTeacher);
+  $('btnHomeNotice').classList.toggle('hidden', !canManageUser());
   state.home = null;
   renderThisWeek();
   ['reviewList', 'todoList', 'noticeList', 'upcomingList'].forEach(id => { $(id).innerHTML = skeleton(2, '불러오는 중…'); });
@@ -345,7 +345,7 @@ function renderHome() {
     sub: `${n.pinned ? '고정 · ' : ''}${n.created_by} · ${homeDay(n.created_at.slice(0, 10))}`,
     chip: noticeChip(n)
   })).join('')
-    : `<div class="muted small up-empty">${state.user.role === 'teacher' ? '아직 공지가 없어요. 공지 쓰기로 방송부에 알려 보세요.' : '아직 공지가 없어요.'}</div>`;
+    : `<div class="muted small up-empty">${canManageUser() ? '아직 공지가 없어요. 공지 쓰기로 방송부에 알려 보세요.' : '아직 공지가 없어요.'}</div>`;
 
   $('upcomingList').innerHTML = h.upcoming.length ? h.upcoming.map(e => homeRow({
     query: `?calendar&date=${e.date}`,
@@ -382,10 +382,10 @@ const boardVisible = () => !$('boardView').classList.contains('hidden');
 async function showBoard(postId) {
   showOnly('boardView');
   setMenu('board');
-  const isTeacher = state.user.role === 'teacher';
-  $('btnNewNotice').classList.toggle('hidden', !isTeacher);
-  // 강조 버튼은 하나만: 선생님은 '공지 쓰기', 학생은 '메모 쓰기'
-  $('btnNewMemo').className = isTeacher ? 'btn-ghost' : 'btn-primary';
+  const manage = canManageUser();
+  $('btnNewNotice').classList.toggle('hidden', !manage);
+  // 강조 버튼은 하나만: 선생님·부관리자는 '공지 쓰기', 학생은 '메모 쓰기'
+  $('btnNewMemo').className = manage ? 'btn-ghost' : 'btn-primary';
   const b = state.board;
   b.open = postId || null;
   b.extra = null;
@@ -733,7 +733,7 @@ state.cal = { month: null, selected: null, events: [], scripts: [], members: nul
 
 async function showCalendar(date) {
   showOnly('calendarView');
-  $('btnMorningDuty').classList.toggle('hidden', state.user.role !== 'teacher');
+  $('btnMorningDuty').classList.toggle('hidden', !canManageUser());
   const sel = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : (state.cal.selected || localToday());
   state.cal.selected = sel;
   state.cal.month = sel.slice(0, 7);
@@ -799,7 +799,7 @@ function renderDay() {
   const today = localToday();
   $('dayTitle').innerHTML = `${icon('calendar-blank')}${dayLabel(date)}${date === today ? ' <span class="badge badge-new">오늘</span>' : ''}`;
   const { scripts, events } = itemsOn(date);
-  const isTeacher = state.user.role === 'teacher';
+  const manage = canManageUser();
   const scriptRows = scripts.map(s => `
     <a class="day-item script-item" href="/?id=${encodeURIComponent(s.id)}" data-script="${esc(s.id)}">
       <span class="cat cat-script">${icon('microphone')}대본</span>
@@ -808,8 +808,8 @@ function renderDay() {
     </a>`);
   const eventRows = events.map(e => {
     const past = e.date <= today;
-    const canDelete = isTeacher || (state.user.uid && e.created_by_uid === state.user.uid);
-    const canEdit = isTeacher || e.category !== '아침방송'; // 아침방송 담당은 선생님만 고친다
+    const canDelete = manage || (state.user.uid && e.created_by_uid === state.user.uid);
+    const canEdit = manage || e.category !== '아침방송'; // 아침방송 담당은 선생님·부관리자만 고친다
     return `
     <article class="day-item event-item" data-event="${esc(e.id)}">
       <div class="event-top">
@@ -889,7 +889,7 @@ async function openEventDialog(ev, date, { focusRecord = false } = {}) {
   $('evRecord').value = ev?.record || '';
   setCategory(ev?.category || '연습');
   $('evCategory').closest('.field').classList.toggle('hidden', ev?.category === '아침방송'); // 담당 창에서만 만드는 종류
-  const canDelete = ev && (state.user.role === 'teacher' || (state.user.uid && ev.created_by_uid === state.user.uid));
+  const canDelete = ev && (canManageUser() || (state.user.uid && ev.created_by_uid === state.user.uid));
   $('btnDeleteEvent').classList.toggle('hidden', !canDelete);
   updateRecordVisibility();
   renderMemberPicks(ev?.members || []);
@@ -1071,11 +1071,12 @@ async function showAccounts() {
       <tr class="${u.active ? '' : 'inactive'}" data-uid="${esc(u.id)}">
         <td>${esc(u.name)}</td>
         <td>${esc(u.login_id)}</td>
-        <td>${u.active ? (u.must_change ? '<span class="badge badge-검토요청">첫 로그인 전</span>' : '<span class="badge badge-완료">사용 중</span>') : '<span class="badge">사용 중지</span>'}</td>
+        <td>${u.active ? (u.must_change ? '<span class="badge badge-검토요청">첫 로그인 전</span>' : '<span class="badge badge-완료">사용 중</span>') : '<span class="badge">사용 중지</span>'}${u.manager ? ' <span class="badge badge-new">부관리자</span>' : ''}</td>
         <td class="muted">${esc(u.last_login_at) || '-'}</td>
         <td class="actions">
           <button data-act="rename">이름 바꾸기</button>
           <button data-act="reset">비밀번호 초기화</button>
+          <button data-act="manager">${u.manager ? '부관리자 해제' : '부관리자로 정하기'}</button>
           <button data-act="toggle">${u.active ? '사용 중지' : '다시 사용'}</button>
           <button data-act="delete" class="btn-danger">삭제</button>
         </td>
@@ -1136,6 +1137,11 @@ async function userAction(act, uid) {
     } else if (act === 'reset') {
       if (!confirm(`${u.name} 학생의 비밀번호를 새 임시 비밀번호로 바꿀까요?`)) return;
       showIssued([await api(`/api/users/${uid}/reset`, { method: 'POST' })]);
+    } else if (act === 'manager') {
+      if (!u.manager && !confirm(`${u.name} 학생을 부관리자로 정할까요?
+공지 쓰기, 대본 완료·의견, 아침방송·일정 관리를 할 수 있어요.`)) return;
+      await api('/api/users/' + uid, { method: 'PUT', body: { manager: !u.manager } });
+      toast(u.manager ? `${u.name} 학생의 부관리자를 해제했어요.` : `${u.name} 학생이 이제 부관리자예요.`);
     } else if (act === 'toggle') {
       await api('/api/users/' + uid, { method: 'PUT', body: { active: !u.active } });
       toast(u.active ? `${u.name} 학생은 이제 로그인할 수 없어요.` : `${u.name} 학생이 다시 로그인할 수 있어요.`);
@@ -1263,7 +1269,8 @@ function updateCounts() {
 
 state.comments = { scriptId: null, list: [], seq: 0 };
 
-const isTeacherUser = () => state.user?.role === 'teacher';
+/** 선생님 또는 부관리자: 공지, 대본 완료·의견, 아침방송·일정 관리 */
+function canManageUser() { return state.user?.role === 'teacher' || !!state.user?.manager; }
 const cmWhen = at => `${md(at.slice(0, 10))} ${at.slice(11, 16)}`;
 
 /** 편집 화면에 대본을 채울 때: 그 대본의 의견을 새로 받는다. id가 없으면(새 대본) 비운다. */
@@ -1294,11 +1301,11 @@ async function loadComments(id) {
 /** 본문은 esc() 뒤 줄바꿈을 그대로 보인다(.cm-text가 pre-wrap). */
 function commentCard(cm, done) {
   const id = esc(cm.id);
-  const teacher = isTeacherUser();
+  const manage = canManageUser();
   return `
     <article class="cm-card${done ? ' done' : ''}">
       <div class="cm-head small">
-        ${icon('chat-circle-text')}<b>${esc(/선생님$/.test(cm.created_by) ? cm.created_by : cm.created_by + ' 선생님')}</b><span class="muted">· ${esc(cmWhen(cm.created_at))}</span>
+        ${icon('chat-circle-text')}<b>${esc(/(선생님|부관리자)$/.test(cm.created_by) ? cm.created_by : cm.created_by + ' 선생님')}</b><span class="muted">· ${esc(cmWhen(cm.created_at))}</span>
       </div>
       <p class="cm-text">${esc(cm.body)}</p>
       <div class="cm-actions">
@@ -1306,14 +1313,14 @@ function commentCard(cm, done) {
           ? `<span class="cm-resolved small">${icon('check-circle', true)}반영함 · ${esc(cm.resolved_by)} ${esc(md(cm.resolved_at.slice(0, 10)))}</span>`
           : `<button type="button" class="btn-soft btn-sm" data-cm-resolve="${id}">${icon('check')}반영했어요</button>`}
         <span class="grow"></span>
-        ${teacher ? `<button type="button" class="btn-ghost btn-sm" data-cm-delete="${id}">${icon('trash')}지우기</button>` : ''}
+        ${manage ? `<button type="button" class="btn-ghost btn-sm" data-cm-delete="${id}">${icon('trash')}지우기</button>` : ''}
       </div>
     </article>`;
 }
 
 function renderComments() {
   const c = state.comments;
-  const canWrite = isTeacherUser() && !!c.scriptId;
+  const canWrite = canManageUser() && !!c.scriptId;
   SECTIONS.forEach(s => {
     const list = c.list.filter(x => x.section === s.key);
     const open = list.filter(x => !x.resolved_by);
@@ -1570,6 +1577,7 @@ function fill(data) {
   $('metaInfo').textContent = data.id ? `처음 작성 ${data.created_by} · 마지막 수정 ${data.updated_at} (${data.updated_by})` : '새 대본';
   const isTeacher = state.user.role === 'teacher';
   document.querySelectorAll('.teacher-only').forEach(el => el.classList.toggle('hidden', !isTeacher));
+  $('f-status').closest('label').classList.toggle('hidden', !canManageUser()); // 상태(완료)는 부관리자도 정한다
   $('btnDelete').classList.toggle('hidden', !data.id || !isTeacher);
   $('btnHistory').classList.toggle('hidden', !data.id);
   $('btnShare').classList.toggle('hidden', !data.id);
@@ -1577,7 +1585,7 @@ function fill(data) {
   updateMetaText();
 
   // 완료된 대본은 학생에게 읽기 전용
-  state.locked = !isTeacher && data.status === '완료';
+  state.locked = !canManageUser() && data.status === '완료';
   $('lockedNotice').classList.toggle('hidden', !state.locked);
   document.querySelectorAll('#editView textarea, #editView input, #btnAll, .chip, [data-ask]')
     .forEach(el => { if ('readOnly' in el && el.tagName !== 'BUTTON') el.readOnly = state.locked; else el.disabled = state.locked; });

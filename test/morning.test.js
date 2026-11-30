@@ -92,7 +92,7 @@ test('비움: 그날 아침방송 일정과 알림 삭제, 다른 날은 그대�
 
 test('학생은 담당 지정·아침방송 일정 만들기·고치기·지우기 모두 403', { skip }, async () => {
   const { call, t, s, events, put } = await setup();
-  const msg = '아침방송 담당은 선생님만 정할 수 있어요.';
+  const msg = '아침방송 담당은 선생님과 부관리자만 정할 수 있어요.';
   assert.deepEqual(await put(s, { [mon]: '이서' }), { status: 403, data: { error: msg } });
   assert.equal((await call(s, 'POST', '/api/calendar', { date: mon, title: '아침방송', category: '아침방송' })).status, 403);
   await put(t, { [mon]: '이서' });

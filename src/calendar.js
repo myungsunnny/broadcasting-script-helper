@@ -1,10 +1,11 @@
 // 방송부 일정 캘린더
 // 로그인한 부원은 누구나 일정을 보고, 넣고, 고칠 수 있다. 지우기는 만든 사람과 선생님만.
 // 대본(scripts)의 방송일도 함께 돌려줘서 달력에 "대본" 표시가 나오게 한다.
-// '아침방송' 일정은 담당 지정이라 선생님만 만들고 고치고 지운다 (setMorningDuty로 한 주씩).
+// '아침방송' 일정은 담당 지정이라 선생님과 부관리자만 만들고 고치고 지운다 (setMorningDuty로 한 주씩).
 
 import { isValidDate, nowKST, addDays, toDate } from './dates.js';
 import { activeStudents, notifyStatements, deleteNotificationsStatement, md } from './notify.js';
+import { canManage } from './auth.js';
 
 export const CATEGORIES = ['방송', '연습', '회의', '기타', '아침방송'];
 const MORNING = '아침방송';
@@ -16,7 +17,7 @@ export class CalendarError extends Error {
 
 /** 학생이 아침방송 일정을 건드리면 403 (이전·새 종류 어느 쪽이든) */
 function guardMorning(user, ...categories) {
-  if (user.role !== 'teacher' && categories.includes(MORNING)) throw new CalendarError(403, '아침방송 담당은 선생님만 정할 수 있어요.');
+  if (!canManage(user) && categories.includes(MORNING)) throw new CalendarError(403, '아침방송 담당은 선생님과 부관리자만 정할 수 있어요.');
 }
 
 function parseMembers(v) {
@@ -129,7 +130,7 @@ export async function deleteEvent(env, user, id) {
   const row = await getEvent(env, id);
   guardMorning(user, row.category);
   const isOwner = user.uid ? row.created_by_uid === user.uid : false;
-  if (user.role !== 'teacher' && !isOwner) throw new CalendarError(403, '일정은 만든 사람이나 선생님만 지울 수 있어요.');
+  if (!canManage(user) && !isOwner) throw new CalendarError(403, '일정은 만든 사람이나 선생님·부관리자만 지울 수 있어요.');
   await env.DB.batch([
     deleteNotificationsStatement(env, ['calendar'], id),
     env.DB.prepare('DELETE FROM calendar_events WHERE id = ?').bind(id)

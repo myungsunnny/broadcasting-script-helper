@@ -1,10 +1,12 @@
 // 게시판: 선생님 공지 + 부원 메모, 공지 읽음 확인
-// 공지 쓰기·고정은 선생님만, 메모는 누구나 쓴다.
-// 고치기: 선생님은 선생님이 쓴 글, 학생은 자기 메모만. 지우기: 선생님은 아무 글, 학생은 자기 메모만.
+// 공지 쓰기·고정은 선생님과 부관리자, 메모는 누구나 쓴다.
+// 고치기: 선생님은 선생님이 쓴 글과 공지, 부관리자는 공지와 자기 메모, 학생은 자기 메모만.
+// 지우기: 선생님은 아무 글, 부관리자는 공지와 자기 메모, 학생은 자기 메모만.
 // 읽음 기록은 학생이 공지를 펼칠 때 남기고, 선생님은 사용 중인 학생 중 누가 읽었는지 본다.
 
 import { nowKST } from './dates.js';
 import { activeStudents, notifyStatements, deleteNotificationsStatement } from './notify.js';
+import { canManage } from './auth.js';
 
 export const KINDS = ['notice', 'memo'];
 const PAGE_SIZE = 20;
@@ -24,11 +26,12 @@ const byTeacher = post => !post.created_by_uid;
 const isOwnMemo = (post, user) => post.kind === 'memo' && !!user?.uid && post.created_by_uid === user.uid;
 
 export function canEdit(post, user) {
-  return isTeacher(user) ? byTeacher(post) : isOwnMemo(post, user);
+  if (isTeacher(user)) return byTeacher(post) || post.kind === 'notice';
+  return (canManage(user) && post.kind === 'notice') || isOwnMemo(post, user);
 }
 
 export function canDelete(post, user) {
-  return isTeacher(user) || isOwnMemo(post, user);
+  return isTeacher(user) || (canManage(user) && post.kind === 'notice') || isOwnMemo(post, user);
 }
 
 function clean(input) {
@@ -40,18 +43,16 @@ function clean(input) {
 
 /**
  * 글을 읽는 SELECT 앞부분과 바인드 값.
- * 학생: 공지마다 내가 읽었는지(unread). 선생님: 사용 중인 학생 중 읽은 수(readCount).
+ * 학생: 공지마다 내가 읽었는지(unread). 선생님: 사용 중인 학생 중 읽은 수(readCount). 부관리자: 둘 다.
  */
+const READ_COUNT = `(SELECT COUNT(*) FROM post_reads r2 JOIN users u ON u.id = r2.user_uid
+              WHERE r2.post_id = p.id AND u.active = 1) AS readCount`;
+
 function selectPosts(user) {
-  if (isTeacher(user)) {
-    return {
-      sql: `SELECT p.*, (SELECT COUNT(*) FROM post_reads r JOIN users u ON u.id = r.user_uid
-              WHERE r.post_id = p.id AND u.active = 1) AS readCount FROM posts p`,
-      args: []
-    };
-  }
+  if (isTeacher(user)) return { sql: `SELECT p.*, ${READ_COUNT} FROM posts p`, args: [] };
+  const extra = canManage(user) ? `, ${READ_COUNT}` : '';
   return {
-    sql: 'SELECT p.*, (r.post_id IS NULL) AS unread FROM posts p LEFT JOIN post_reads r ON r.post_id = p.id AND r.user_uid = ?',
+    sql: `SELECT p.*, (r.post_id IS NULL) AS unread${extra} FROM posts p LEFT JOIN post_reads r ON r.post_id = p.id AND r.user_uid = ?`,
     args: [user?.uid || '']
   };
 }
@@ -67,8 +68,8 @@ export function toPost(row, user, total = 0) {
     updated_by: row.updated_by, updated_at: row.updated_at
   };
   if (post.kind === 'notice') {
-    if (isTeacher(user)) { post.readCount = Number(row.readCount) || 0; post.total = total; }
-    else post.unread = !!row.unread;
+    if (canManage(user)) { post.readCount = Number(row.readCount) || 0; post.total = total; }
+    if (!isTeacher(user)) post.unread = !!row.unread;
   }
   post.canEdit = canEdit(post, user);
   post.canDelete = canDelete(post, user);
@@ -104,7 +105,7 @@ export async function listPosts(env, user, { kind, before } = {}) {
       statements.push(env.DB.prepare(`${sel.sql} WHERE p.pinned = 1 ${ORDER}`).bind(...sel.args));
     }
   }
-  const totalIndex = isTeacher(user) ? statements.push(totalStatement(env)) - 1 : -1;
+  const totalIndex = canManage(user) ? statements.push(totalStatement(env)) - 1 : -1;
 
   const results = await env.DB.batch(statements);
   const rest = results[0].results;
@@ -126,7 +127,7 @@ async function getRow(env, id) {
 export async function getPost(env, user, id) {
   const sel = selectPosts(user);
   const statements = [env.DB.prepare(`${sel.sql} WHERE p.id = ?`).bind(...sel.args, id)];
-  if (isTeacher(user)) statements.push(totalStatement(env));
+  if (canManage(user)) statements.push(totalStatement(env));
   const [rowRes, totalRes] = await env.DB.batch(statements);
   const row = rowRes.results[0];
   if (!row) throw new BoardError(404, '글을 찾을 수 없어요.');
@@ -142,7 +143,7 @@ async function checkPinLimit(env, exceptId = '') {
 export async function createPost(env, user, input) {
   const kind = input?.kind;
   if (!KINDS.includes(kind)) throw new BoardError(400, '글 종류를 골라 주세요.');
-  if (kind === 'notice' && !isTeacher(user)) throw new BoardError(403, '공지는 선생님만 쓸 수 있어요.');
+  if (kind === 'notice' && !canManage(user)) throw new BoardError(403, '공지는 선생님과 부관리자만 쓸 수 있어요.');
   const { title, body } = clean(input);
   const pinned = kind === 'notice' && input.pinned ? 1 : 0;
   if (pinned) await checkPinLimit(env);
@@ -150,7 +151,7 @@ export async function createPost(env, user, input) {
   const now = nowKST();
   // 공지는 사용 중인 학생 모두에게 알림 (같은 batch). 메모는 알림 없음.
   const notices = kind === 'notice' ? notifyStatements(env, {
-    recipients: (await activeStudents(env)).map(u => u.id), kind: 'notice', refId: id, text: `새 공지: ${title}`
+    recipients: (await activeStudents(env)).map(u => u.id).filter(id => id !== user.uid), kind: 'notice', refId: id, text: `새 공지: ${title}`
   }) : [];
   await env.DB.batch([
     env.DB.prepare(
@@ -199,9 +200,9 @@ export async function markRead(env, user, id) {
   return { ok: true, recorded: true };
 }
 
-/** 선생님: 사용 중인 학생 중 읽은/안 읽은 이름 */
+/** 선생님·부관리자: 사용 중인 학생 중 읽은/안 읽은 이름 */
 export async function postReads(env, user, id) {
-  if (!isTeacher(user)) throw new BoardError(403, '읽음 확인은 선생님만 볼 수 있어요.');
+  if (!canManage(user)) throw new BoardError(403, '읽음 확인은 선생님과 부관리자만 볼 수 있어요.');
   await getRow(env, id);
   const { results } = await env.DB.prepare(
     `SELECT u.name, r.read_at FROM users u LEFT JOIN post_reads r ON r.user_uid = u.id AND r.post_id = ?
@@ -222,7 +223,7 @@ export function noticeStatements(env, user) {
     env.DB.prepare(`${sel.sql} WHERE p.kind = 'notice' AND p.pinned = 1 ${ORDER} LIMIT ?`).bind(...sel.args, MAX_PINNED),
     env.DB.prepare(`${sel.sql} WHERE p.kind = 'notice' AND p.pinned = 0 ${ORDER} LIMIT ?`).bind(...sel.args, HOME_RECENT)
   ];
-  if (isTeacher(user)) statements.push(totalStatement(env));
+  if (canManage(user)) statements.push(totalStatement(env));
   return statements;
 }
 
