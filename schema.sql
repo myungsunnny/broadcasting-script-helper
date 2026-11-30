@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,             -- pbkdf2$반복$소금$해시
   must_change   INTEGER NOT NULL DEFAULT 1, -- 1이면 다음 로그인 때 비밀번호를 바꿔야 함
   active        INTEGER NOT NULL DEFAULT 1, -- 0이면 로그인 불가(사용 중지)
+  manager       INTEGER NOT NULL DEFAULT 0, -- 1이면 부관리자(공지·대본 완료·의견·아침방송·일정 관리)
   created_at    TEXT NOT NULL,
   last_login_at TEXT
 );

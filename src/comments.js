@@ -1,11 +1,12 @@
 // 검토 댓글: 선생님이 대본의 구성(인사말, 학교 행사 ...)마다 남기는 의견
-// 쓰기·지우기는 선생님만(교사 쿠키에는 uid가 없어 선생님끼리는 서로의 댓글도 지운다).
+// 쓰기·지우기는 선생님과 부관리자만(교사 쿠키에는 uid가 없어 선생님끼리는 서로의 댓글도 지운다).
 // '반영했어요'는 로그인한 누구나, 완료된 대본에서도 된다. 되돌리기는 없고, 두 번 눌러도 처음 기록을 지킨다.
 // 댓글을 남겨도 대본 상태는 바꾸지 않는다.
 
 import { SECTIONS } from './ai.js';
 import { nowKST } from './dates.js';
 import { myScriptStudents, notifyStatements, md, SECTION_NAMES } from './notify.js';
+import { canManage } from './auth.js';
 
 const MAX_BODY = 1000;
 const DONE = '완료';
@@ -14,7 +15,6 @@ export class CommentError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-const isTeacher = user => user?.role === 'teacher';
 
 async function requireScript(env, scriptId) {
   const row = await env.DB.prepare('SELECT id, broadcast_date, created_by, announcers FROM scripts WHERE id = ?').bind(scriptId).first();
@@ -39,7 +39,7 @@ export async function listComments(env, scriptId) {
 }
 
 export async function createComment(env, user, scriptId, input) {
-  if (!isTeacher(user)) throw new CommentError(403, '의견은 선생님만 남길 수 있어요.');
+  if (!canManage(user)) throw new CommentError(403, '의견은 선생님과 부관리자만 남길 수 있어요.');
   const section = input?.section;
   if (!SECTIONS.includes(section)) throw new CommentError(400, '알 수 없는 구성이에요.');
   const body = String(input?.body ?? '').trim().slice(0, MAX_BODY);
@@ -50,10 +50,10 @@ export async function createComment(env, user, scriptId, input) {
   await env.DB.batch([
     env.DB.prepare(
       'INSERT INTO script_comments (id, script_id, section, body, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).bind(id, scriptId, section, body, user.name, nowKST()),
+    ).bind(id, scriptId, section, body, user.role === 'teacher' ? user.name : `${user.name} 부관리자`, nowKST()),
     ...notifyStatements(env, {
-      recipients: await myScriptStudents(env, script), kind: 'comment', refId: scriptId, refDate: section,
-      text: `${md(script.broadcast_date)} 대본에 선생님 의견이 달렸어요 (${SECTION_NAMES[section]})`
+      recipients: (await myScriptStudents(env, script)).filter(id => id !== user.uid), kind: 'comment', refId: scriptId, refDate: section,
+      text: `${md(script.broadcast_date)} 대본에 ${user.role === 'teacher' ? '선생님' : `${user.name}님`} 의견이 달렸어요 (${SECTION_NAMES[section]})`
     })
   ]);
   return getRow(env, id);
@@ -69,7 +69,7 @@ export async function resolveComment(env, user, id) {
 }
 
 export async function deleteComment(env, user, id) {
-  if (!isTeacher(user)) throw new CommentError(403, '의견은 선생님만 지울 수 있어요.');
+  if (!canManage(user)) throw new CommentError(403, '의견은 선생님과 부관리자만 지울 수 있어요.');
   await getRow(env, id);
   await env.DB.prepare('DELETE FROM script_comments WHERE id = ?').bind(id).run();
   return { ok: true };

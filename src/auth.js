@@ -14,6 +14,9 @@ const ADMIN_HASH_KEY = 'admin_password_hash';
 const PBKDF2_ITERATIONS = 10000;
 
 export const ADMIN_ID = 'admin';
+
+/** 선생님 또는 부관리자 학생: 공지, 대본 완료·의견, 아침방송·일정 관리를 할 수 있다. */
+export const canManage = user => user?.role === 'teacher' || !!user?.manager;
 const TEACHER_NAME = '선생님';
 
 const enc = new TextEncoder();
@@ -118,7 +121,7 @@ export async function login(env, loginId, password, ip = '') {
   let user = null;
   if (row && row.active && await checkPassword(password, row.password_hash)) {
     await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(nowKST(), row.id).run();
-    user = { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change };
+    user = { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change, manager: !!row.manager };
   } else if (loginId.toLowerCase() === ADMIN_ID && await adminPasswordOk(env, password)) {
     user = { name: TEACHER_NAME, role: 'teacher', mustChange: false };
   }
@@ -156,9 +159,10 @@ export async function currentUser(request, env) {
   if (!p) return null;
   if (p.role === 'teacher') return { name: p.name, role: 'teacher', mustChange: false };
   if (!p.uid) return null; // 예전 공용 비밀번호로 만든 로그인
-  const row = await env.DB.prepare('SELECT id, name, active, must_change FROM users WHERE id = ?').bind(p.uid).first();
+  // SELECT *: manager 칸이 아직 없는 DB에서도 학생 로그인이 깨지지 않게
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(p.uid).first();
   if (!row || !row.active) return null;
-  return { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change };
+  return { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change, manager: !!row.manager };
 }
 
 /** 자기 비밀번호를 바꾼다. 선생님(admin)은 settings 표에 해시로 저장한다. */

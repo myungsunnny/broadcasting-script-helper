@@ -1,7 +1,7 @@
 // 방송부 대본 도우미 - Cloudflare Worker (API 서버)
 // 화면 파일은 public/ 폴더에서 Cloudflare가 바로 내려주고, /api/* 만 여기서 처리한다.
 
-import { login, logoutCookie, currentUser, changePassword, refreshSession } from './auth.js';
+import { login, logoutCookie, currentUser, changePassword, refreshSession, canManage } from './auth.js';
 import { listUsers, createUsers, updateUser, resetPassword, deleteUser } from './users.js';
 import { generateSection, SECTIONS } from './ai.js';
 import { getNextWeekEvents } from './weekly-plan.js';
@@ -66,9 +66,9 @@ function cleanScript(input) {
 }
 
 function checkStatusPermission(user, newStatus, oldStatus) {
-  if (user.role === 'teacher') return;
-  if (newStatus === '완료' && oldStatus !== '완료') throw new HttpError(403, "'완료'는 선생님만 정할 수 있어요.");
-  if (oldStatus === '완료') throw new HttpError(403, '완료된 대본은 선생님만 고칠 수 있어요. 선생님께 상태를 바꿔 달라고 요청하세요.');
+  if (canManage(user)) return;
+  if (newStatus === '완료' && oldStatus !== '완료') throw new HttpError(403, "'완료'는 선생님과 부관리자만 정할 수 있어요.");
+  if (oldStatus === '완료') throw new HttpError(403, '완료된 대본은 선생님과 부관리자만 고칠 수 있어요. 상태를 바꿔 달라고 요청하세요.');
 }
 
 const SCRIPT_NOTICE_KINDS = ['comment', 'done', 'review'];

@@ -19,7 +19,7 @@ function checkLoginId(loginId) {
 
 export async function listUsers(env) {
   const { results } = await env.DB.prepare(
-    'SELECT id, login_id, name, must_change, active, created_at, last_login_at FROM users ORDER BY active DESC, name'
+    'SELECT id, login_id, name, must_change, active, manager, created_at, last_login_at FROM users ORDER BY active DESC, name'
   ).all();
   return results;
 }
@@ -55,20 +55,21 @@ export async function createUsers(env, entries) {
   return created;
 }
 
-/** 이름·아이디·사용 여부를 바꾼다. */
+/** 이름·아이디·사용 여부·부관리자를 바꾼다. */
 export async function updateUser(env, id, input) {
   const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
   if (!row) throw new Error('계정을 찾을 수 없어요.');
   const name = input.name !== undefined ? cleanName(input.name) : row.name;
   const loginId = input.login_id !== undefined ? cleanName(input.login_id) : row.login_id;
   const active = input.active !== undefined ? (input.active ? 1 : 0) : row.active;
+  const manager = input.manager !== undefined ? (input.manager ? 1 : 0) : row.manager;
   if (!name || !loginId) throw new Error('이름과 아이디를 비울 수 없어요.');
   checkLoginId(loginId);
   if (loginId !== row.login_id) {
     const dup = await env.DB.prepare('SELECT 1 FROM users WHERE login_id = ? AND id != ?').bind(loginId, id).first();
     if (dup) throw new Error(`'${loginId}' 아이디는 이미 있어요.`);
   }
-  await env.DB.prepare('UPDATE users SET name = ?, login_id = ?, active = ? WHERE id = ?').bind(name, loginId, active, id).run();
+  await env.DB.prepare('UPDATE users SET name = ?, login_id = ?, active = ?, manager = ? WHERE id = ?').bind(name, loginId, active, manager, id).run();
   return { ok: true };
 }
 
