@@ -32,8 +32,22 @@ async function api(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/api/login') { showLogin(); throw new Error(data.error || '로그인이 필요해요.'); }
+  resetIdleTimer();
   if (!res.ok) { const err = new Error(data.error || `오류 (${res.status})`); err.status = res.status; throw err; }
   return data;
+}
+
+// 서버 로그인(src/auth.js MAX_AGE)과 같은 60분. 서버에 요청이 없으면 화면도 로그인으로 돌린다.
+const IDLE_MS = 60 * 60 * 1000;
+let idleTimer = null;
+function resetIdleTimer() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (!state.user) return;
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    showLogin();
+    toast('오랫동안 쓰지 않아서 로그아웃했어요. 다시 들어와 주세요.');
+  }, IDLE_MS);
 }
 
 function toast(msg) {
@@ -128,9 +142,9 @@ function setUser(user) {
   state.homeReq = null;
   $('userBox').classList.toggle('hidden', !user);
   toggleUserMenu(false);
-  if (user) $('userName').textContent = `${user.name}${user.role === 'teacher' ? ' 선생님' : ''}`;
+  if (user) $('userName').textContent = user.role === 'teacher' ? '선생님' : user.name;
   $('btnAccounts').classList.toggle('hidden', user?.role !== 'teacher');
-  $('btnPassword').classList.toggle('hidden', user?.role !== 'student');
+  $('btnPassword').classList.toggle('hidden', !user);
   state.inboxSeq++; // 받던 배지·알림 응답은 버린다
   setInboxBadge(0);
   syncNav();
@@ -1021,7 +1035,7 @@ function openHelp() {
   navigate('?help');
 }
 
-/* ───────────── 비밀번호 바꾸기 (학생) ───────────── */
+/* ───────────── 비밀번호 바꾸기 (학생·선생님) ───────────── */
 
 function openPasswordDialog(forced = false) {
   $('mustChangeNotice').classList.toggle('hidden', !forced);
