@@ -7,7 +7,9 @@ import { nowKST } from './dates.js';
 import { reserveAttempt, releaseIp, clearFails } from './login-limit.js';
 
 const COOKIE = 'bs_session';
-const MAX_AGE = 60 * 60 * 24 * 30; // 30일
+// 활동 없이 이 시간이 지나면 로그아웃. 요청마다 refreshSession으로 다시 늘린다.
+export const MAX_AGE = 60 * 60; // 60분
+const ADMIN_HASH_KEY = 'admin_password_hash';
 // Cloudflare 무료 요금제의 CPU 시간 제한(요청당 10ms) 안에 들도록 반복 횟수를 정했다.
 const PBKDF2_ITERATIONS = 10000;
 
@@ -84,6 +86,17 @@ function requireSecrets(env) {
   }
 }
 
+/** 선생님 비밀번호: 사이트에서 바꾼 적 있으면 settings 표의 해시, 아니면 TEACHER_PASSWORD 비밀값 */
+async function adminPasswordOk(env, password) {
+  let row = null;
+  try {
+    row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(ADMIN_HASH_KEY).first();
+  } catch (err) {
+    console.error('선생님 비밀번호 설정 읽기 실패(표가 아직 없으면 비밀값으로 확인)', err);
+  }
+  return row ? checkPassword(password, row.value) : safeEqual(password, env.TEACHER_PASSWORD);
+}
+
 function sessionCookie(token) {
   return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${MAX_AGE}`;
 }
@@ -106,7 +119,7 @@ export async function login(env, loginId, password, ip = '') {
   if (row && row.active && await checkPassword(password, row.password_hash)) {
     await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(nowKST(), row.id).run();
     user = { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change };
-  } else if (loginId.toLowerCase() === ADMIN_ID && await safeEqual(password, env.TEACHER_PASSWORD)) {
+  } else if (loginId.toLowerCase() === ADMIN_ID && await adminPasswordOk(env, password)) {
     user = { name: TEACHER_NAME, role: 'teacher', mustChange: false };
   }
   if (!user) return null;
@@ -124,13 +137,22 @@ export function logoutCookie() {
  * 요청 쿠키에서 로그인 사용자 { uid, name, role, mustChange } 를 꺼낸다. 없으면 null.
  * 학생은 계정이 사용 중지·삭제되었으면 바로 로그아웃된 것으로 본다.
  */
+async function sessionPayload(request, env) {
+  const m = (request.headers.get('Cookie') || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
+  if (!m) return null;
+  try { return await verify(m[1], env.SESSION_SECRET); } catch { return null; }
+}
+
+/** 아직 살아 있는 로그인이면 60분을 다시 채운 쿠키를, 아니면 null */
+export async function refreshSession(request, env) {
+  const p = await sessionPayload(request, env);
+  if (!p) return null;
+  return sessionCookie(await sign({ ...p, exp: Date.now() + MAX_AGE * 1000 }, env.SESSION_SECRET));
+}
+
 export async function currentUser(request, env) {
   requireSecrets(env);
-  const cookie = request.headers.get('Cookie') || '';
-  const m = cookie.match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
-  if (!m) return null;
-  let p;
-  try { p = await verify(m[1], env.SESSION_SECRET); } catch { return null; }
+  const p = await sessionPayload(request, env);
   if (!p) return null;
   if (p.role === 'teacher') return { name: p.name, role: 'teacher', mustChange: false };
   if (!p.uid) return null; // 예전 공용 비밀번호로 만든 로그인
@@ -139,11 +161,17 @@ export async function currentUser(request, env) {
   return { uid: row.id, name: row.name, role: 'student', mustChange: !!row.must_change };
 }
 
-/** 학생이 자기 비밀번호를 바꾼다. */
+/** 자기 비밀번호를 바꾼다. 선생님(admin)은 settings 표에 해시로 저장한다. */
 export async function changePassword(env, user, current, next) {
-  if (user.role !== 'student') throw new Error('선생님 비밀번호는 Cloudflare 비밀값(TEACHER_PASSWORD)에서 바꿔요.');
   next = String(next || '');
   if (next.length < 4) throw new Error('새 비밀번호는 4글자 이상으로 정해 주세요.');
+  if (user.role === 'teacher') {
+    if (!await adminPasswordOk(env, String(current || ''))) throw new Error('지금 비밀번호가 맞지 않아요.');
+    if (current === next) throw new Error('지금 비밀번호와 다른 비밀번호로 정해 주세요.');
+    await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .bind(ADMIN_HASH_KEY, await hashPassword(next)).run();
+    return;
+  }
   const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.uid).first();
   if (!row || !await checkPassword(String(current || ''), row.password_hash)) throw new Error('지금 비밀번호가 맞지 않아요.');
   if (current === next) throw new Error('지금 비밀번호와 다른 비밀번호로 정해 주세요.');

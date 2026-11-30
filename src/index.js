@@ -1,7 +1,7 @@
 // 방송부 대본 도우미 - Cloudflare Worker (API 서버)
 // 화면 파일은 public/ 폴더에서 Cloudflare가 바로 내려주고, /api/* 만 여기서 처리한다.
 
-import { login, logoutCookie, currentUser, changePassword } from './auth.js';
+import { login, logoutCookie, currentUser, changePassword, refreshSession } from './auth.js';
 import { listUsers, createUsers, updateUser, resetPassword, deleteUser } from './users.js';
 import { generateSection, SECTIONS } from './ai.js';
 import { getNextWeekEvents } from './weekly-plan.js';
@@ -378,7 +378,13 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
-      return await handleApi(request, env, url);
+      const res = await handleApi(request, env, url);
+      // 활동이 있으면 60분을 다시 채운다(로그인·로그아웃처럼 쿠키를 이미 정한 응답은 그대로).
+      if (!res.headers.has('Set-Cookie')) {
+        const fresh = await refreshSession(request, env);
+        if (fresh) res.headers.append('Set-Cookie', fresh);
+      }
+      return res;
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
       if (status === 500) console.error(err);

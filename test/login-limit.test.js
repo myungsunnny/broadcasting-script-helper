@@ -181,3 +181,27 @@ test('선생님은 아이디 admin으로만 들어온다: 다른 이름 + 선생
   }), env);
   assert.equal(res.status, 400);
 });
+
+test('로그인한 요청마다 60분짜리 쿠키를 다시 받는다 / 로그인 안 한 요청은 안 받는다', { skip }, async () => {
+  const { login, env } = await setup();
+  const t = await login('admin', 'teach');
+  assert.match(t.cookie, /^bs_session=/);
+  const me = await worker.fetch(new Request('https://x.test/api/home', { headers: { Cookie: t.cookie } }), env);
+  assert.equal(me.status, 200);
+  assert.match(me.headers.get('Set-Cookie') || '', /^bs_session=.+Max-Age=3600/);
+  const anon = await worker.fetch(new Request('https://x.test/api/me'), env);
+  assert.equal(anon.headers.get('Set-Cookie'), null);
+});
+
+test('선생님(admin)이 사이트에서 비밀번호를 바꾸면 예전 비밀번호는 안 되고 새 비밀번호로 들어온다', { skip }, async () => {
+  const { login, env } = await setup();
+  const t = await login('admin', 'teach');
+  const change = (current, next) => worker.fetch(new Request('https://x.test/api/password', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: t.cookie }, body: JSON.stringify({ current, next })
+  }), env);
+  assert.equal((await change('nope', 'newpass')).status, 400);
+  assert.equal((await change('teach', 'newpass')).status, 200);
+  assert.equal((await login('admin', 'teach', '5.6.7.8')).status, 401);
+  assert.equal((await login('admin', 'newpass', '5.6.7.8')).status, 200);
+  assert.equal((await login('ise', '1234', '5.6.7.8')).status, 200); // 학생은 그대로
+});

@@ -122,3 +122,9 @@ CREATE TABLE IF NOT EXISTS login_fails (
   at  INTEGER NOT NULL   -- 실패한 때 (Date.now() 밀리초)
 );
 CREATE INDEX IF NOT EXISTS idx_login_fails_key ON login_fails (key, at);
+
+-- 사이트 설정 (지금은 선생님 비밀번호 해시 하나: key = 'admin_password_hash')
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
